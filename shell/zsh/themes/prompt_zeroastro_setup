@@ -16,7 +16,7 @@
 #
 #   - powerline branch glyph before the branch name
 #   - no ✗ for a dirty git status: it duplicated the command status X
-#   - command status ✓ / × right before the prompt symbol (> instead of $)
+#   - command status ✓ / × before the prompt symbol (❯❯ from fishbone++ instead of $)
 #   - colors via %F/%f instead of $fg, so `colors` need not be loaded
 
 ZSH_THEME_GIT_PROMPT_PREFIX=$'%F{blue}(\ue0a0 %F{yellow}%B'
@@ -35,7 +35,7 @@ prompt_zeroastro_setup() {
 
   prompt_opts=(cr percent sp subst)
 
-  PS1='%(!.%F{red}.%F{green})%B%n%b%f@%F{red}%m%f: %B%F{white}%~%b%f $(git_prompt_info)'${prompt_zeroastro_status}'%(!.#.>) '
+  PS1='%(!.%F{red}.%F{green})%B%n%b%f@%F{red}%m%f: %B%F{white}%~%b%f $(git_prompt_info)'${prompt_zeroastro_status}' %(!.#.❯❯) '
 
   RPS1='[%*]'
 }
