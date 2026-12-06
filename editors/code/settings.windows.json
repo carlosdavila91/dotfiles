@@ -1,5 +1,5 @@
 {
     "$schema": "vscode://schemas/settings/user",
-    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/lib/python",
-    "python.testing.pytestPath": "${workspaceFolder}/.venv/lib/pytest"
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+    "python.testing.pytestPath": "${workspaceFolder}/.venv/Scripts/pytest.exe"
 }

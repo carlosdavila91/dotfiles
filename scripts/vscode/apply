@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+#
+# Apply the VS Code user configuration stored in editors/code/ on any OS.
+#
+#   1. Merges settings.all.json + settings.<os>.json into the VS Code user
+#      settings.json (VS Code has no include mechanism, so we generate it)
+#   2. Symlinks keybindings.json (falls back to a copy where symlinks are not
+#      available, e.g. Windows without Developer Mode)
+#   3. Installs the extensions recommended in extensions.json via the `code` CLI
+#
+# Usage:
+#   dot vscode apply
+#   bash scripts/vscode/apply
+#
+# Environment:
+#   DOT_VSCODE_USER_DIR  Override the detected VS Code user directory
+
+set -uo pipefail
+
+readonly MARKER="DOTFILES-MANAGED"
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dotfiles_root="$(cd "$script_dir/../.." && pwd)"
+src_dir="$dotfiles_root/editors/code"
+
+info() { printf '  [VS Code] %s\n' "$*"; }
+warn() { printf '  [VS Code] WARNING: %s\n' "$*" >&2; }
+die()  { printf '  [VS Code] ERROR: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+	cat <<'EOF'
+Apply the VS Code user configuration from editors/code/ on any OS.
+
+Usage:
+  dot vscode apply
+  bash scripts/vscode/apply
+
+Environment:
+  DOT_VSCODE_USER_DIR  Override the detected VS Code user directory
+EOF
+}
+
+case "${1:-}" in
+-h | --help)
+	usage
+	exit 0
+	;;
+esac
+
+[ -d "$src_dir" ] || die "editors/code not found at $src_dir"
+
+# ---------------------------------------------------------------------------
+# Platform detection
+# ---------------------------------------------------------------------------
+
+detect_platform() {
+	case "$(uname -s)" in
+	Darwin) printf 'macos' ;;
+	MINGW* | MSYS* | CYGWIN* | Windows_NT) printf 'windows' ;;
+	*) printf 'linux' ;;
+	esac
+}
+
+is_wsl() {
+	[ -n "${WSL_DISTRO_NAME:-}" ] && return 0
+	grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null
+}
+
+# Windows home directory as seen from WSL (empty when unavailable).
+wsl_windows_home() {
+	local home=""
+	if command -v wslvar >/dev/null 2>&1; then
+		home="$(wslpath "$(wslvar USERPROFILE 2>/dev/null)" 2>/dev/null)" || home=""
+	fi
+	if [ -z "$home" ] && command -v cmd.exe >/dev/null 2>&1; then
+		home="$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r\n')" || home=""
+		if [ -n "$home" ]; then
+			home="$(wslpath "$home" 2>/dev/null)" || home=""
+		fi
+	fi
+	printf '%s' "$home"
+}
+
+# Resolves the VS Code *user* directory for this machine.
+# WSL prefers the Windows-side directory (Remote-WSL keeps user settings there).
+resolve_user_dir() {
+	local dir="" win_home=""
+	if [ -n "${DOT_VSCODE_USER_DIR:-}" ]; then
+		printf '%s' "$DOT_VSCODE_USER_DIR"
+		return 0
+	fi
+	case "$platform" in
+	macos)
+		dir="$HOME/Library/Application Support/Code/User"
+		;;
+	windows)
+		if [ -n "${APPDATA:-}" ]; then
+			dir="$APPDATA/Code/User"
+		elif command -v cygpath >/dev/null 2>&1 && [ -n "${USERPROFILE:-}" ]; then
+			dir="$(cygpath "$USERPROFILE")/AppData/Roaming/Code/User"
+		fi
+		;;
+	linux)
+		if is_wsl; then
+			win_home="$(wsl_windows_home)"
+			if [ -n "$win_home" ] && [ -d "$win_home/AppData/Roaming/Code" ]; then
+				dir="$win_home/AppData/Roaming/Code/User"
+			fi
+		fi
+		[ -n "$dir" ] || dir="${XDG_CONFIG_HOME:-$HOME/.config}/Code/User"
+		;;
+	esac
+	printf '%s' "$dir"
+}
+
+# ---------------------------------------------------------------------------
+# Python (needed for JSONC-aware merging)
+# ---------------------------------------------------------------------------
+
+find_python() {
+	local candidate
+	for candidate in python3 python; do
+		if command -v "$candidate" >/dev/null 2>&1 && "$candidate" --version >/dev/null 2>&1; then
+			printf '%s' "$candidate"
+			return 0
+		fi
+	done
+	if command -v py >/dev/null 2>&1 && py -3 --version >/dev/null 2>&1; then
+		printf 'py -3'
+		return 0
+	fi
+	return 1
+}
+
+# run_py merge <all.json> [platform.json]   -> merged JSONC on stdout
+# run_py extensions <extensions.json>       -> one extension id per line
+run_py() {
+	"${PY[@]}" - "$@" <<'PYEOF'
+import json
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+
+def strip_jsonc(text):
+    """Remove // and /* */ comments while leaving string literals alone."""
+    out = []
+    i, n = 0, len(text)
+    in_str = False
+    esc = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.loads(strip_jsonc(fh.read()))
+
+
+def merge(base, override):
+    if isinstance(base, dict) and isinstance(override, dict):
+        merged = dict(base)
+        for key, value in override.items():
+            merged[key] = merge(base[key], value) if key in base else value
+        return merged
+    return override
+
+
+mode = sys.argv[1]
+if mode == "merge":
+    data = load(sys.argv[2])
+    if len(sys.argv) > 3 and sys.argv[3]:
+        data = merge(data, load(sys.argv[3]))
+    sys.stdout.write(
+        "// DOTFILES-MANAGED - generated by scripts/vscode/apply;\n"
+        "// edit editors/code/settings.*.json instead of this file.\n"
+    )
+    sys.stdout.write(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
+elif mode == "extensions":
+    for ext in load(sys.argv[2]).get("recommendations", []):
+        print(ext)
+else:
+    sys.exit("unknown mode: %s" % mode)
+PYEOF
+}
+
+# ---------------------------------------------------------------------------
+# Link/copy helper (symlink where possible, copy on Windows without Dev Mode)
+# ---------------------------------------------------------------------------
+
+link_or_copy() {
+	local name="$1" src="$2" dst="$3" backup
+
+	if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+		info "$name: already linked"
+		return 0
+	fi
+
+	if [ -e "$dst" ] || [ -L "$dst" ]; then
+		if [ -f "$dst" ] && grep -q "$MARKER" "$dst" 2>/dev/null; then
+			: # our own previous copy: refresh it without backing up
+		else
+			backup="$dst.bak-$(date +%Y%m%d%H%M%S)"
+			mv "$dst" "$backup" || return 1
+			info "$name: backed up existing file -> $(basename "$backup")"
+		fi
+	fi
+
+	rm -f "$dst"
+	if ln -s "$src" "$dst" 2>/dev/null && [ -L "$dst" ]; then
+		info "$name: symlinked"
+	else
+		rm -f "$dst"
+		if cp "$src" "$dst"; then
+			info "$name: copied (symlinks not available on this system)"
+		else
+			warn "$name: could not be installed"
+			return 1
+		fi
+	fi
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+platform="$(detect_platform)"
+user_dir="$(resolve_user_dir)"
+[ -n "$user_dir" ] || die "could not detect the VS Code user dir (set DOT_VSCODE_USER_DIR)"
+
+info "platform: $platform"
+info "user directory: $user_dir"
+mkdir -p "$user_dir" || die "cannot create $user_dir"
+
+py_cmd="$(find_python)" || die "python is required to merge settings (python3/python/py not found)"
+read -r -a PY <<<"$py_cmd"
+
+# 1. settings.json = settings.all.json + settings.<platform>.json
+plat_file="$src_dir/settings.$platform.json"
+[ -f "$plat_file" ] || plat_file=""
+
+tmp="$(mktemp "$user_dir/.settings.json.XXXXXX")" || die "mktemp failed"
+if run_py merge "$src_dir/settings.all.json" "$plat_file" >"$tmp"; then
+	target="$user_dir/settings.json"
+	if [ -e "$target" ] || [ -L "$target" ]; then
+		if ! grep -q "$MARKER" "$target" 2>/dev/null; then
+			backup="$target.bak-$(date +%Y%m%d%H%M%S)"
+			mv "$target" "$backup" || {
+				rm -f "$tmp"
+				die "could not back up the existing settings.json"
+			}
+			info "settings.json: backed up existing file -> $(basename "$backup")"
+		fi
+	fi
+	mv "$tmp" "$target" || die "could not write $target"
+	chmod 644 "$target"
+	if [ -n "$plat_file" ]; then
+		info "settings.json: generated from settings.all.json + $(basename "$plat_file")"
+	else
+		info "settings.json: generated from settings.all.json (no settings.$platform.json)"
+	fi
+else
+	rm -f "$tmp"
+	die "failed to merge settings.all.json + settings.$platform.json"
+fi
+
+# Remove the stale links created by older versions of this setup
+for stale in settings.all.json settings.linux.json settings.macos.json settings.windows.json; do
+	stale_path="$user_dir/$stale"
+	if [ -L "$stale_path" ]; then
+		case "$(readlink "$stale_path")" in
+		"$src_dir"/*)
+			rm -f "$stale_path" && info "$stale: removed stale link"
+			;;
+		esac
+	fi
+done
+
+# 2. keybindings.json
+link_or_copy "keybindings.json" "$src_dir/keybindings.json" "$user_dir/keybindings.json"
+
+# 3. extensions
+if ! command -v code >/dev/null 2>&1; then
+	warn "the 'code' CLI was not found - skipping extension installation"
+else
+	extensions_list="$(run_py extensions "$src_dir/extensions.json")" ||
+		warn "could not read extensions.json"
+	installed="$(code --list-extensions 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+	while IFS= read -r ext; do
+		[ -n "$ext" ] || continue
+		if printf '%s\n' "$installed" | grep -qFxi "$ext"; then
+			continue
+		fi
+		if code --install-extension "$ext" >/dev/null 2>&1; then
+			info "extension installed: $ext"
+		else
+			warn "could not install extension: $ext"
+		fi
+	done <<<"${extensions_list:-}"
+fi
+
+info "done"

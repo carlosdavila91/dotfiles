@@ -2,9 +2,17 @@
     "$schema": "vscode://schemas/settings/user",
     // Git
     "git.autofetch": true,
-    // 
+    "git.confirmSync": false,
+    // Files & explorer
     "files.autoSave": "afterDelay",
     "files.autoSaveDelay": 1,
+    "explorer.confirmDragAndDrop": false,
+    "explorer.confirmDelete": false,
+    "js/ts.updateImportsOnFileMove.enabled": "always",
+    "workbench.iconTheme": "vscode-icons",
+    "workbench.startupEditor": "none",
+    // Vim
+    "vim.useSystemClipboard": true,
     // Python settings
     "python.analysis.autoSearchPaths": true,
     "python.analysis.diagnosticSeverityOverrides": {
@@ -18,5 +26,15 @@
     // Workbench settings
     "workbench.preferredDarkColorTheme": "Default Dark+",
     "workbench.preferredLightColorTheme": "Default Light Modern",
-    "window.autoDetectColorScheme": true
+    "window.autoDetectColorScheme": true,
+    // Default formatter per language
+    "[typescript]": {
+        "editor.defaultFormatter": "rvest.vs-code-prettier-eslint"
+    },
+    "[javascript]": {
+        "editor.defaultFormatter": "vscode.typescript-language-features"
+    },
+    "[jsonc]": {
+        "editor.defaultFormatter": "rvest.vs-code-prettier-eslint"
+    }
 }

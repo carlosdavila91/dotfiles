@@ -17,3 +17,9 @@
     ~/.zshenv: shell/zsh/.zshenv
     ~/.zshrc: shell/zsh/.zshrc
     ~/.inputrc: shell/.inputrc
+
+- shell:
+    - command: 'bash scripts/vscode/apply || echo VS Code setup failed - run dot vscode apply'
+      description: Setting up VS Code user settings
+      stdout: true
+      stderr: true
