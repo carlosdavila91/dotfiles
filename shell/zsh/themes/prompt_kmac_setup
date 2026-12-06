@@ -1,0 +1,41 @@
+#!/usr/bin/env zsh
+
+# kmac theme, ported from the oh-my-zsh theme by koreymacdougall, keeping
+# the original kmac palette:
+#
+#   user@host, git dirty ✗  yellow (ANSI)
+#   cwd                     green (ANSI)
+#   git branch + parens     red (ANSI)
+#   status ✓ / ✗            green / red (from codely, not kmac)
+#
+# oh-my-zsh's git_prompt_info does not exist here, so it is reimplemented
+# below, honoring the original ZSH_THEME_GIT_PROMPT_* variables.
+
+ZSH_THEME_GIT_PROMPT_PREFIX=" %F{red}("
+ZSH_THEME_GIT_PROMPT_SUFFIX="%f"
+ZSH_THEME_GIT_PROMPT_DIRTY=") %F{yellow}✗%f"
+ZSH_THEME_GIT_PROMPT_CLEAN=")%f"
+
+git_prompt_info() {
+  local ref
+  ref=$(git symbolic-ref --short HEAD 2>/dev/null) \
+    || ref=$(git rev-parse --short HEAD 2>/dev/null) \
+    || return 0
+  if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
+    print -r -- "${ZSH_THEME_GIT_PROMPT_PREFIX}${ref}${ZSH_THEME_GIT_PROMPT_DIRTY}${ZSH_THEME_GIT_PROMPT_SUFFIX}"
+  else
+    print -r -- "${ZSH_THEME_GIT_PROMPT_PREFIX}${ref}${ZSH_THEME_GIT_PROMPT_CLEAN}${ZSH_THEME_GIT_PROMPT_SUFFIX}"
+  fi
+}
+
+prompt_kmac_setup() {
+  local prompt_kmac_status="%(?:%F{green}✓:%F{red}✗)"
+
+  prompt_opts=(cr percent sp subst)
+
+  PS1="${prompt_kmac_status} %F{yellow}%n%f@%F{yellow}%m%f:%F{green}%c%f\$(git_prompt_info) %(!.#.$) "
+
+  RPS1=''
+}
+
+prompt_kmac_setup "${@}"
