@@ -1,0 +1,43 @@
+#!/usr/bin/env zsh
+
+# zeroastro theme, ported from
+# https://github.com/zeroastro/zeroastro-zsh-theme
+# (oh-my-zsh's git_prompt_info does not exist here, so it is reimplemented
+# below, honoring the original ZSH_THEME_GIT_PROMPT_* variables).
+#
+# Kept from the original:
+#
+#   user@host                 green / red (user turns red as root)
+#   cwd                       bold white, ~-relative
+#   git branch in parens      blue parens, yellow bold branch
+#   right prompt              clock [%*]
+#
+# Tweaks:
+#
+#   - powerline branch glyph before the branch name
+#   - no ✗ for a dirty git status: it duplicated the command status X
+#   - command status ✓ / × right before the prompt symbol (> instead of $)
+#   - colors via %F/%f instead of $fg, so `colors` need not be loaded
+
+ZSH_THEME_GIT_PROMPT_PREFIX=$'%F{blue}(\ue0a0 %F{yellow}%B'
+ZSH_THEME_GIT_PROMPT_SUFFIX='%b%f%F{blue})%f '
+
+git_prompt_info() {
+  local ref
+  ref=$(git symbolic-ref --short HEAD 2>/dev/null) \
+    || ref=$(git rev-parse --short HEAD 2>/dev/null) \
+    || return 0
+  print -r -- "${ZSH_THEME_GIT_PROMPT_PREFIX}${ref}${ZSH_THEME_GIT_PROMPT_SUFFIX}"
+}
+
+prompt_zeroastro_setup() {
+  local prompt_zeroastro_status='%(?:%F{green}✓%f:%F{red}×%f)'
+
+  prompt_opts=(cr percent sp subst)
+
+  PS1='%(!.%F{red}.%F{green})%B%n%b%f@%F{red}%m%f: %B%F{white}%~%b%f $(git_prompt_info)'${prompt_zeroastro_status}'%(!.#.>) '
+
+  RPS1='[%*]'
+}
+
+prompt_zeroastro_setup "${@}"
