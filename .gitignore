@@ -1,1 +1,7 @@
 .vscode/
+
+# Issue tracker scratch space: track only specs
+.scratch/*
+!.scratch/*/
+.scratch/*/*
+!.scratch/*/spec.md
